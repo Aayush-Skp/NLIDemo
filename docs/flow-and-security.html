@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NLI × Lumjha — customer sign-in and security</title>
+<style>
+  :root {
+    --ink: #0f172a; --muted: #64748b; --line: #e2e8f0; --bg: #f6f7f9; --card: #fff;
+    --ok: #15803d; --ok-bg: #ecfdf3; --warn: #b45309; --warn-bg: #fff7ed;
+    --bad: #dc2626; --bad-bg: #fef2f2; --teal: #0f766e; --teal-bg: #f0fdfa;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 36px 28px 60px; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 19px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+            padding: 24px 26px; margin-top: 22px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip { border-radius: 999px; padding: 5px 12px; font-size: 13.5px; font-weight: 600; }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .chip.warn { background: var(--warn-bg); color: var(--warn); }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+  .box { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .box h3 { font-size: 14.5px; margin: 0 0 6px; }
+  .box p, .box li { font-size: 13.5px; color: #334155; margin: 0; }
+  .box ul { margin: 0; padding-left: 18px; }
+  .box li + li { margin-top: 6px; }
+  .box.ok { border-color: #bbf7d0; background: var(--ok-bg); }
+  .box.bad { border-color: #fecaca; background: var(--bad-bg); }
+  .box.teal { border-color: #99f6e4; background: var(--teal-bg); }
+  .box.ok h3 { color: var(--ok); } .box.bad h3 { color: var(--bad); } .box.teal h3 { color: var(--teal); }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: #f1f5f9;
+         padding: 1px 5px; border-radius: 5px; }
+  svg.seq { width: 100%; height: auto; display: block; margin-top: 16px; }
+  .lane { fill: #f8fafc; stroke: #cbd5e1; }
+  .lane.anyone { fill: var(--bad-bg); stroke: #fca5a5; }
+  .lt { font: 600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: var(--ink); text-anchor: middle; }
+  .ls { font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: var(--muted); text-anchor: middle; }
+  .life { stroke: #cbd5e1; stroke-dasharray: 4 5; }
+  .ml { font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: var(--ink); text-anchor: middle; }
+  .ms { font: 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-anchor: middle; }
+  .tbg { fill: #fff; }
+  .legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 12px; font-size: 13px; color: #334155; }
+  .legend span::before { content: ""; display: inline-block; width: 22px; height: 3px; border-radius: 2px;
+                         vertical-align: middle; margin-right: 7px; background: currentColor; }
+  .legend .l-ok { color: var(--ok); } .legend .l-warn { color: var(--warn); } .legend .l-bad { color: var(--bad); }
+  .legend span > b { color: #334155; font-weight: 500; }
+  .answer { border-left: 4px solid var(--bad); background: var(--bad-bg); border-radius: 10px;
+            padding: 14px 18px; margin-top: 14px; }
+  .answer.teal { border-left-color: var(--teal); background: var(--teal-bg); }
+  .answer p { margin: 0; } .answer p + p { margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13.5px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+  .note { font-size: 13px; color: var(--muted); margin-top: 10px; }
+  @media (max-width: 900px) { .grid4 { grid-template-columns: 1fr 1fr; } .grid2 { grid-template-columns: 1fr; } }
+  .box.warn { border-color: #fed7aa; background: var(--warn-bg); }
+  .box.warn h3 { color: var(--warn); }
+  .answer.ok { border-left-color: var(--ok); background: var(--ok-bg); }
+  .answer.warn { border-left-color: var(--warn); background: var(--warn-bg); }
+</style>
+</head>
+<body>
+<main>
+  <h1>NLI × Lumjha — customer sign-in, one shared assistant</h1>
+  <p class="sub">As built on branch <code>changes_NLI</code>, 7 Dec 2026. Demo insurer “NLI” with fictional customers. Uncommitted.</p>
+  <div class="chips">
+    <span class="chip ok">✔ Customers sign in at NLI (OAuth 2.0 + PKCE)</span>
+    <span class="chip ok">✔ One shared agent, records kept per customer</span>
+    <span class="chip ok">✔ Every chat request carries the customer’s token</span>
+    <span class="chip ok">✔ NLI’s tokens and client secret stay on Lumjha’s server</span>
+    <span class="chip warn">⚠ Live voice is off in signed-in chats</span>
+  </div>
+
+  <section>
+    <h2>1 · What we built</h2>
+    <div class="grid4">
+      <div class="box"><h3>NLI (sampleNLI :3100)</h3>
+        <ul><li>OAuth 2.0 provider: authorization code + PKCE S256, one client (Lumjha)</li>
+            <li>Sign-in and consent page; the password is typed only here</li>
+            <li><code>userinfo</code> and <code>records</code> return the signed-in customer only</li>
+            <li>Admin <b>Withdraw access</b> per customer</li></ul></div>
+      <div class="box"><h3>Lumjha backend (:3001)</h3>
+        <ul><li>OAuth client per agent, set in <b>Customer sign-in (OAuth)</b></li>
+            <li>One <code>EndUser</code> per agent + NLI <code>sub</code></li>
+            <li>Embeds that customer’s records, tagged with their EndUser id</li>
+            <li>Issues a 15-minute chat token and a rotating refresh token</li></ul></div>
+      <div class="box"><h3>chat-service + Qdrant</h3>
+        <ul><li>A session is bound to the EndUser in a verified token</li>
+            <li>Every request must carry that customer’s current token</li>
+            <li>Search = the agent’s knowledge + only <code>end_user = this customer</code></li>
+            <li>Sign-in can be required per agent</li></ul></div>
+      <div class="box"><h3>Phone app (Client module)</h3>
+        <ul><li>“Continue with NLI” opens the system browser</li>
+            <li>PKCE and state checked on return</li>
+            <li>Refresh token in secure storage; chat token only in memory</li>
+            <li>Chat history kept per customer</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2 · The flow</h2>
+    <p class="sub">Customer signs in once; the app renews quietly; every chat request is checked.</p>
+    <svg class="seq" viewBox="0 0 1120 1034" role="img" aria-label="Sequence: sign-in, chat, renewal">
+<defs><marker id="a-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker><marker id="a-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker></defs>
+<rect class="lane" x="40" y="12" width="220" height="56" rx="12"/>
+<text class="lt" x="150" y="38">Phone app</text>
+<text class="ls" x="150" y="57">Client module</text>
+<line class="life" x1="150" y1="68" x2="150" y2="1024"/>
+<rect class="lane" x="340" y="12" width="220" height="56" rx="12"/>
+<text class="lt" x="450" y="38">Lumjha backend</text>
+<text class="ls" x="450" y="57">OAuth client · :3001</text>
+<line class="life" x1="450" y1="68" x2="450" y2="1024"/>
+<rect class="lane" x="630" y="12" width="220" height="56" rx="12"/>
+<text class="lt" x="740" y="38">NLI (sampleNLI)</text>
+<text class="ls" x="740" y="57">OAuth provider · :3100</text>
+<line class="life" x1="740" y1="68" x2="740" y2="1024"/>
+<rect class="lane" x="890" y="12" width="220" height="56" rx="12"/>
+<text class="lt" x="1000" y="38">chat-service + Qdrant</text>
+<text class="ls" x="1000" y="57">:4001 · embeddings</text>
+<line class="life" x1="1000" y1="68" x2="1000" y2="1024"/>
+<rect x="20" y="102" width="1080" height="26" rx="6" fill="#eef2f7"/>
+<text x="34" y="120" style="font:700 12.5px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;fill:#334155;letter-spacing:.04em">SIGN-IN (ONCE PER PHONE)</text>
+<line x1="156" y1="176" x2="444" y2="176" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="186" y="138" width="229" height="34" rx="4"/>
+<text class="ml" x="300" y="153">GET /end-user-auth/nli/start</text>
+<text class="ms" x="300" y="168" style="fill:#15803d">state + app PKCE challenge (S256)</text>
+<line x1="456" y1="226" x2="734" y2="226" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="506" y="188" width="177" height="34" rx="4"/>
+<text class="ml" x="595" y="203">302 → /oauth/authorize</text>
+<text class="ms" x="595" y="218" style="fill:#15803d">Lumjha’s own state + PKCE</text>
+<rect x="513" y="246" width="454" height="34" rx="8" fill="#f0fdfa" stroke="#99f6e4"/>
+<text class="ml" x="740" y="268" style="fill:#0f766e">Customer types the NLI password HERE and approves the scopes</text>
+<line x1="734" y1="326" x2="456" y2="326" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="475" y="288" width="240" height="34" rx="4"/>
+<text class="ml" x="595" y="303">302 /end-user-auth/callback?code</text>
+<text class="ms" x="595" y="318" style="fill:#15803d">5-minute, single-use code</text>
+<line x1="456" y1="376" x2="734" y2="376" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="432" y="338" width="325" height="34" rx="4"/>
+<text class="ml" x="595" y="353">POST /api/oauth/token</text>
+<text class="ms" x="595" y="368" style="fill:#15803d">client secret + PKCE verifier (server to server)</text>
+<line x1="734" y1="426" x2="456" y2="426" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="454" y="388" width="282" height="34" rx="4"/>
+<text class="ml" x="595" y="403">access token 10 min + rotating refresh</text>
+<text class="ms" x="595" y="418" style="fill:#15803d">NLI’s tokens never leave the backend</text>
+<line x1="456" y1="476" x2="734" y2="476" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="432" y="438" width="325" height="34" rx="4"/>
+<text class="ml" x="595" y="453">GET userinfo + records (Bearer)</text>
+<text class="ms" x="595" y="468" style="fill:#15803d">sub = NLI-C-1001 · only THIS customer’s policies</text>
+<line x1="456" y1="526" x2="994" y2="526" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="575" y="488" width="299" height="34" rx="4"/>
+<text class="ml" x="725" y="503">embed records for EndUser &lt;id&gt;</text>
+<text class="ms" x="725" y="518" style="fill:#15803d">separate …_endusers collection, end_user tag</text>
+<line x1="444" y1="576" x2="156" y2="576" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="176" y="538" width="247" height="34" rx="4"/>
+<text class="ml" x="300" y="553">ai.lumjha.chat://client-auth?code</text>
+<text class="ms" x="300" y="568" style="fill:#15803d">one-time hand-off code (2 min)</text>
+<line x1="156" y1="626" x2="444" y2="626" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="195" y="588" width="209" height="34" rx="4"/>
+<text class="ml" x="300" y="603">POST /end-user-auth/token</text>
+<text class="ms" x="300" y="618" style="fill:#15803d">code + the app’s PKCE verifier</text>
+<line x1="444" y1="676" x2="156" y2="676" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="163" y="638" width="274" height="34" rx="4"/>
+<text class="ml" x="300" y="653">chat token (15 min) + Lumjha refresh</text>
+<text class="ms" x="300" y="668" style="fill:#15803d">refresh token in secure storage, rotates</text>
+<rect x="20" y="686" width="1080" height="26" rx="6" fill="#eef2f7"/>
+<text x="34" y="704" style="font:700 12.5px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;fill:#334155;letter-spacing:.04em">EVERY CHAT REQUEST</text>
+<line x1="156" y1="760" x2="994" y2="760" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="438" y="722" width="274" height="34" rx="4"/>
+<text class="ml" x="575" y="737">POST /sessions  +  X-End-User-Token</text>
+<text class="ms" x="575" y="752" style="fill:#15803d">verified → session bound to this EndUser</text>
+<line x1="156" y1="810" x2="994" y2="810" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="406" y="772" width="338" height="34" rx="4"/>
+<text class="ml" x="575" y="787">POST /chat  (session token + X-End-User-Token)</text>
+<text class="ms" x="575" y="802" style="fill:#15803d">both checked on every request; mismatch → 401</text>
+<rect x="682" y="830" width="418" height="34" rx="8" fill="#f0fdfa" stroke="#99f6e4"/>
+<text class="ml" x="891" y="852" style="fill:#0f766e">Search = agent knowledge + this customer’s records only</text>
+<rect x="20" y="870" width="1080" height="26" rx="6" fill="#eef2f7"/>
+<text x="34" y="888" style="font:700 12.5px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;fill:#334155;letter-spacing:.04em">RENEWAL (≤ 15 MIN) AND REVOCATION</text>
+<line x1="156" y1="944" x2="444" y2="944" stroke="#15803d" stroke-width="2.2" marker-end="url(#a-ok)"/>
+<rect class="tbg" x="147" y="906" width="306" height="34" rx="4"/>
+<text class="ml" x="300" y="921">refresh_token grant</text>
+<text class="ms" x="300" y="936" style="fill:#15803d">old refresh token dies; one renewal at a time</text>
+<line x1="456" y1="994" x2="734" y2="994" stroke="#b45309" stroke-width="2.2" marker-end="url(#a-warn)"/>
+<rect class="tbg" x="407" y="956" width="377" height="34" rx="4"/>
+<text class="ml" x="595" y="971">refresh at NLI, re-read records</text>
+<text class="ms" x="595" y="986" style="fill:#b45309">withdrawn at NLI → invalid_grant → signed out everywhere</text>
+</svg>
+    <div class="legend"><span class="l-ok"><b>checked step</b></span><span class="l-warn"><b>where access ends</b></span></div>
+  </section>
+
+  <section>
+    <h2>3 · Is each chat authenticated?</h2>
+    <div class="answer ok">
+      <p><b>Yes.</b> A signed-in chat is created only from a chat token signed by Lumjha’s backend (<code>END_USER_TOKEN_SECRET</code>, 15 minutes, audience <code>lumjha-chat</code>, bound to this agent and account). The session stores that customer’s id.</p>
+      <p>Every later request (<code>/chat</code>, the stream, session renewal) must carry the same customer’s current token next to the session token. Another customer’s token, an expired token or no token is refused. Someone holding only the session id gets a new, empty session.</p>
+      <p>When the agent is set to <b>Only signed-in customers can chat</b>, a chat without a token is refused (<code>SIGN_IN_REQUIRED</code>).</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>4 · Who can read a customer’s records</h2>
+    <div class="grid2">
+      <div class="box ok"><h3>Can read them</h3>
+        <ul><li>That customer’s own chats with this agent, after signing in</li>
+            <li>Nothing else: the records live in a separate <code>…_endusers</code> collection, and the only read path filters on the session’s customer</li></ul></div>
+      <div class="box bad"><h3>Can’t read them</h3>
+        <ul><li>Other customers, anonymous visitors, other agents</li>
+            <li>Site search and the link index</li>
+            <li>API keys and MCP: hidden from <code>/api/feed-data</code> and Injected Knowledge, can’t be edited or published (the <code>enduser:</code> id prefix is reserved)</li></ul></div>
+    </div>
+    <p class="note">Each customer is keyed by NLI’s <code>sub</code> (the customer ID, e.g. <code>NLI-C-1001</code>), not by email. An email can change or be reused. The email is kept for display only.</p>
+  </section>
+
+  <section>
+    <h2>5 · Threats and what stops them</h2>
+    <table>
+      <tr><th>Threat</th><th>What stops it</th></tr>
+      <tr><td>Another customer’s records in my chat</td><td>Separate collection, tagged per customer. The filter comes from the session, and the session’s customer comes only from a verified token.</td></tr>
+      <tr><td>Copied session token or id</td><td>Every request also needs the customer’s current chat token. A session id names a fresh session for anyone else. Signed-in chats are never reopened from an old token alone.</td></tr>
+      <tr><td>Code interception on the phone</td><td>PKCE at both hops (NLI → Lumjha, Lumjha → app). Codes are single-use, last 5 min / 2 min and are bound to their redirect URI. <code>state</code> is checked on both hops.</td></tr>
+      <tr><td>Stolen refresh token</td><td>Rotates on every use, at NLI and at Lumjha. At NLI, reusing an old token revokes the whole grant. NLI’s refresh token is sealed (AES-GCM) on Lumjha’s server.</td></tr>
+      <tr><td>Customer leaves or is blocked</td><td><b>Withdraw access</b>, a password change or deleting the customer revokes the grant. NLI access tokens stop at once; the app is signed out at its next renewal (15 min at most).</td></tr>
+      <tr><td>Open redirect / phishing</td><td>Unknown <code>client_id</code> or <code>redirect_uri</code> is shown, never followed. Redirect URIs match exactly.</td></tr>
+      <tr><td>Clickjacking, password guessing</td><td><code>/oauth/*</code> can’t be framed. Sign-in is rate-limited per IP and per email.</td></tr>
+      <tr><td>Fake provider URL aimed inside the network</td><td>Lumjha refuses private addresses for the provider URLs (allowed only in development or with <code>END_USER_AUTH_ALLOW_PRIVATE_URLS=true</code>). Responses are size-capped.</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>6 · Is the mobile app guarded?</h2>
+    <div class="grid2">
+      <div class="box ok"><h3>Yes</h3>
+        <ul><li>The app never sees the NLI password, NLI’s tokens or the client secret</li>
+            <li>The chat token lives in memory for 15 minutes; one renewal at a time</li>
+            <li>The refresh token is in secure storage and dies when used</li>
+            <li>Sign-out revokes it at Lumjha and clears that customer’s chat</li></ul></div>
+      <div class="box warn"><h3>Limits to know</h3>
+        <ul><li>Live voice is refused for signed-in chats</li>
+            <li>WhatsApp, Facebook and other channels don’t enforce “sign-in required”</li>
+            <li>The inbox “Refine reply” search doesn’t include customer records</li>
+            <li>sampleNLI stores data in a JSON file: demo only</li></ul></div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
