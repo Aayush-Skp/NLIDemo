@@ -16,7 +16,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Link className="brand" href="/">
             NLI Demo Server <small>fictional data · for Lumjha testing</small>
           </Link>
-          <Link href="/admin">Admin panel</Link>
         </header>
         {children}
       </body>

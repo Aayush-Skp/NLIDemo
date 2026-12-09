@@ -8,7 +8,7 @@ const ENDPOINTS: Array<{ method: string; path: string; auth: string; what: strin
   { method: 'GET', path: '/api/auth/verify', auth: 'Bearer token', what: 'Is this token valid, and whose is it? (also POST { token })' },
   { method: 'GET', path: '/api/me', auth: 'Bearer token', what: 'Profile and policies with status: active / expiring_soon / expired' },
   { method: 'GET', path: '/oauth/authorize', auth: '— (browser)', what: 'OAuth 2.0 sign-in + consent page (code flow, PKCE S256 required)' },
-  { method: 'POST', path: '/api/oauth/token', auth: 'Client secret (Basic)', what: 'authorization_code / refresh_token (rotating) → 10-min access token' },
+  { method: 'POST', path: '/api/oauth/token', auth: 'Client secret (Basic)', what: 'authorization_code / refresh_token → 10-min access token' },
   { method: 'GET', path: '/api/oauth/userinfo', auth: 'Access token', what: '{ sub: customer ID, name, email } (scope profile)' },
   { method: 'GET', path: '/api/oauth/records', auth: 'Access token', what: 'The signed-in customer’s own policy records (scope policies:read)' },
   { method: 'GET', path: '/.well-known/oauth-authorization-server', auth: '—', what: 'Endpoint metadata (RFC 8414)' },
@@ -55,8 +55,8 @@ export default function Home() {
           </tbody>
         </table>
         <p className="muted" style={{ marginBottom: 0 }}>
-          Password for all: <code>{DEMO_PASSWORD}</code> · Admin: see <code>NLI_ADMIN_EMAIL</code> /{' '}
-          <code>NLI_ADMIN_PASSWORD</code> (defaults <code>admin@nli-demo.local</code> / <code>Admin@1234</code>).
+          Password for all: <code>{DEMO_PASSWORD}</code> · The data is fixed (data/seed.ts): edit it and redeploy
+          to change a customer or a policy.
         </p>
       </div>
 

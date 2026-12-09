@@ -1,40 +1,20 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { buildSeed } from '../data/seed';
 import type { Customer, Db, Policy, PolicyStatus, PublicCustomer } from './types';
 
 /**
- * A JSON file as the database — the demo needs no Mongo/Postgres.
- *
- * Read on every request (the file is tiny) rather than cached in memory, so
- * `next dev` hot reloads and multiple route bundles never see stale copies.
- * Writes go to a temp file and are renamed over, so a crash mid-write never
- * leaves a half-written database.
+ * Static demo data: the customers in data/seed.ts, built in memory and never
+ * saved — so the server runs anywhere, Vercel included, with nothing to
+ * store. Rebuilt each day, because the seed's dates are relative to "today"
+ * (an expired policy stays expired, an expiring one stays within 30 days).
+ * To change a customer or a policy, edit data/seed.ts and redeploy.
  */
-const DATA_DIR = path.join(process.cwd(), 'data');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
+
+let cached: { day: string; db: Db } | null = null;
 
 export function readDb(): Db {
-  if (!existsSync(DB_FILE)) {
-    const seed = buildSeed();
-    writeDb(seed);
-    return seed;
-  }
-  return JSON.parse(readFileSync(DB_FILE, 'utf8')) as Db;
-}
-
-export function writeDb(db: Db): void {
-  mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${DB_FILE}.tmp`;
-  writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8');
-  renameSync(tmp, DB_FILE);
-}
-
-/** Throw away every edit and start again from the seed. */
-export function resetDb(): Db {
-  const seed = buildSeed();
-  writeDb(seed);
-  return seed;
+  const day = new Date().toISOString().slice(0, 10);
+  if (!cached || cached.day !== day) cached = { day, db: buildSeed() };
+  return cached.db;
 }
 
 export function findCustomerById(id: string): Customer | null {
@@ -44,30 +24,6 @@ export function findCustomerById(id: string): Customer | null {
 export function findCustomerByEmail(email: string): Customer | null {
   const wanted = email.trim().toLowerCase();
   return readDb().customers.find((c) => c.email.toLowerCase() === wanted) ?? null;
-}
-
-/** Apply [change] to one customer and save. Returns the saved customer, or null if unknown. */
-export function updateCustomer(id: string, change: (customer: Customer) => void): Customer | null {
-  const db = readDb();
-  const customer = db.customers.find((c) => c.id === id);
-  if (!customer) return null;
-  change(customer);
-  customer.updatedAt = new Date().toISOString();
-  writeDb(db);
-  return customer;
-}
-
-export function insertCustomer(customer: Customer): void {
-  const db = readDb();
-  db.customers.push(customer);
-  writeDb(db);
-}
-
-export function nextCustomerId(): string {
-  const numbers = readDb()
-    .customers.map((c) => Number(c.id.replace(/\D/g, '')))
-    .filter((n) => Number.isFinite(n));
-  return `NLI-C-${(numbers.length ? Math.max(...numbers) : 1000) + 1}`;
 }
 
 // ── Policy status ────────────────────────────────────────────────────────────

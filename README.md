@@ -16,8 +16,15 @@ This server is:
    and consent page), `/api/oauth/token`, `/api/oauth/userinfo`,
    `/api/oauth/records`, plus metadata at
    `/.well-known/oauth-authorization-server`;
-2. **an admin panel** (`/admin`) for editing customers and policy dates, and
-   for withdrawing Lumjha's access per customer.
+2. **static demo data**: the customers and policies in `data/seed.ts`. Nothing
+   is stored (no database, no admin panel), so it runs on Vercel as is.
+
+**Stateless OAuth (demo only).** The authorization code and the refresh token
+are signed tokens (`NLI_JWT_SECRET`) that carry what is needed to check them,
+so no server keeps state. The trade-offs, fine for testing and not for a real
+provider: a code is not strictly single-use within its 5 minutes (PKCE still
+makes it useless without Lumjha's verifier); an old refresh token keeps working
+until it expires; and access can't be withdrawn here.
 
 ## How it fits together
 
@@ -54,8 +61,8 @@ expiry-date edit here reaches the assistant within 15 minutes.
 | Another customer's records in my chat | Records are embedded in a separate collection, tagged with the EndUser id. The only read path filters on the session's EndUser, and the EndUser is bound only from a verified token when the session is created. Normal agent search, site search and the link index never read that collection. |
 | A copied session token / session id | Every request to a signed-in chat must also carry that customer's current chat token (`X-End-User-Token`). A session id names a fresh session for anyone else (another customer, anonymous, another agent). Signed-in chats are never reopened from an old token alone. |
 | Code interception (another app on the phone claims the scheme) | PKCE at both hops: NLI's code needs Lumjha's verifier, and Lumjha's hand-off code needs the app's verifier. Codes are single-use, last 5 min / 2 min, and are bound to their redirect URI. `state` is checked on both hops. |
-| Stolen or replayed refresh token | Refresh tokens rotate on every use, both at NLI and at Lumjha. At NLI, reusing a superseded token revokes the whole grant. At Lumjha, rotation is one atomic write, so a token works exactly once. |
-| Customer leaves / is blocked | Admin **Withdraw access**, a password change or deleting the customer revokes the grant here. NLI access tokens stop at once. Lumjha's next renewal gets `invalid_grant` and signs the customer out on every device, within 15 minutes. |
+| Stolen or replayed refresh token | At Lumjha, refresh tokens rotate in one atomic write, so a token works exactly once. This demo's own NLI refresh tokens are stateless and are not revoked when replaced (a real provider's are). |
+| Customer leaves / is blocked | A real provider revokes the grant; Lumjha's next renewal gets `invalid_grant` and signs the customer out on every device, within 15 minutes. This demo can't revoke: remove the customer from `data/seed.ts` and redeploy to see the same sign-out. |
 | Open redirect / phishing via this server | An unknown `client_id` or `redirect_uri` is shown on the page, never redirected to. Redirect URIs must match exactly. In dev, a LAN Lumjha is also accepted, on the exact callback path only. |
 | Clickjacking, password guessing | `/oauth/*` sends `X-Frame-Options: DENY` and `frame-ancestors 'none'`. Sign-in is rate-limited per IP and email. |
 | API keys / teammates reading customers' records | Customer records are hidden from the Injected Knowledge list, `GET /api/feed-data` and MCP, and can't be edited there. The `enduser:` external-id prefix is reserved. |
@@ -71,12 +78,9 @@ Password for all: `Demo@1234` (also listed on http://localhost:3100).
 | Hari Prasad Adhikari | hari.adhikari@example.com | one active, one **expired** |
 | Gita Gurung | gita.gurung@example.com | all active, no popup |
 
-Admin: `admin@nli-demo.local` / `Admin@1234` (change with `NLI_ADMIN_EMAIL` / `NLI_ADMIN_PASSWORD`).
-
-Records live in `data/db.json` (git-ignored). It is created from `data/seed.ts`
-on first run, with dates relative to that day, and holds the OAuth codes and
-grants too. **Reset demo data** in the admin panel recreates it (and so
-revokes every grant).
+The data is built in memory from `data/seed.ts`, with dates relative to today
+(rebuilt each day), and never saved. To change a customer or a policy, edit
+`data/seed.ts` and redeploy.
 
 ## Run locally — step by step
 
@@ -136,10 +140,9 @@ Do one thing at a time, so the Mac stays responsive.
    3. Back in the app, the "policy expired" popup shows.
    4. **Chat**: "when does my policy expire?" answers from Ram's records.
    5. Sign out, then sign in as Sita. Asking about Ram's policy finds nothing.
-   6. In `/admin`, extend Ram's expiry and save. The assistant has the new
-      date after the next renewal (15 min at most), or after signing in again.
-   7. **Withdraw access** on Ram in `/admin`. His app is signed out at its next
-      renewal.
+   6. Change Ram's expiry in `data/seed.ts` and redeploy. The assistant has the
+      new date after the next renewal (15 min at most), or after signing in
+      again.
 
 Check the provider on its own (no phone):
 

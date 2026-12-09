@@ -42,46 +42,6 @@ export interface Customer {
 export interface Db {
   version: 1;
   customers: Customer[];
-  /** OAuth 2.0 state (lib/oauth.ts). Missing in databases made before it existed. */
-  oauth?: OAuthStore;
-}
-
-/**
- * A one-time authorization code, given to the client (Lumjha) through the
- * customer's browser. Only its hash is stored; it is deleted when redeemed.
- */
-export interface OAuthCode {
-  codeHash: string;
-  clientId: string;
-  redirectUri: string;
-  customerId: string;
-  scope: string;
-  /** PKCE S256 challenge the redeemer must answer. */
-  codeChallenge: string;
-  expiresAt: string;
-}
-
-/**
- * What a customer allowed a client to do, and the refresh token that keeps it
- * going. The refresh token rotates on every use; a superseded one coming back
- * means it was copied, so the whole grant is revoked.
- */
-export interface OAuthGrant {
-  id: string;
-  customerId: string;
-  clientId: string;
-  scope: string;
-  refreshHash: string;
-  /** Recently superseded refresh token hashes (reuse detection). */
-  previousHashes: string[];
-  createdAt: string;
-  lastUsedAt: string;
-  expiresAt: string;
-}
-
-export interface OAuthStore {
-  codes: OAuthCode[];
-  grants: OAuthGrant[];
 }
 
 export type PolicyStatus = 'active' | 'expiring_soon' | 'expired';

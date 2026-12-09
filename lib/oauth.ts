@@ -1,8 +1,8 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import net from 'node:net';
-import { findCustomerById, readDb, writeDb } from './db';
+import { findCustomerById } from './db';
 import { bearerToken, issueToken, verifyToken } from './tokens';
-import type { Customer, Db, OAuthGrant, OAuthStore } from './types';
+import type { Customer } from './types';
 
 /**
  * This server as an OAuth 2.0 authorization server (RFC 6749 + PKCE, RFC 7636),
@@ -17,18 +17,19 @@ import type { Customer, Db, OAuthGrant, OAuthStore } from './types';
  *   4. With the access token it reads /api/oauth/userinfo (who) and
  *      /api/oauth/records (their policies) — nothing else.
  *
- * Refresh tokens rotate on every use. A superseded one coming back means it
- * was copied, so the whole grant is revoked (OAuth 2.0 Security BCP §4.14).
- * Access tokens name their grant, so revoking a grant (admin "Revoke", a
- * password change, deleting the customer) stops them at once, not when they
- * expire.
+ * Stateless, for a demo that stores nothing: the code and both tokens are
+ * signed tokens (lib/tokens.ts) carrying everything needed to check them. So
+ * a code is not strictly single-use within its 5 minutes (PKCE still makes it
+ * useless without Lumjha's verifier), a refresh token stays valid until it
+ * expires even after a new one is issued, and there is no revoking access —
+ * a real provider stores grants and does all three.
  */
 
 export const ACCESS_TOKEN_TTL_SECONDS = 10 * 60;
-const CODE_TTL_MS = 5 * 60 * 1000;
-const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_GRANTS_PER_CUSTOMER = 5;
-const MAX_PREVIOUS_HASHES = 20;
+const CODE_TTL_SECONDS = 5 * 60;
+const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
+/** Codes and refresh tokens are signed tokens now, so longer than random strings. */
+const MAX_TOKEN_LENGTH = 4096;
 
 /** What a client may ask for. `profile`: name and email. `policies:read`: the policy records. */
 export const SCOPES: Record<string, string> = {
@@ -96,7 +97,6 @@ export function redirectUriAllowed(client: OAuthClient, uri: string): boolean {
 // ── Small helpers ───────────────────────────────────────────────────────────
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-const randomToken = (bytes = 32) => randomBytes(bytes).toString('base64url');
 
 /** Constant-time comparison of two secrets of any length. */
 function sameSecret(a: string, b: string): boolean {
@@ -105,21 +105,6 @@ function sameSecret(a: string, b: string): boolean {
 
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const PKCE_VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
-
-function store(db: Db): OAuthStore {
-  if (!db.oauth) db.oauth = { codes: [], grants: [] };
-  return db.oauth;
-}
-
-/** Drop expired codes and grants (and grants of customers who no longer exist). */
-function prune(db: Db): OAuthStore {
-  const s = store(db);
-  const now = Date.now();
-  const customers = new Set(db.customers.map((c) => c.id));
-  s.codes = s.codes.filter((c) => Date.parse(c.expiresAt) > now);
-  s.grants = s.grants.filter((g) => Date.parse(g.expiresAt) > now && customers.has(g.customerId));
-  return s;
-}
 
 // ── Authorization request (the /oauth/authorize page and its form) ──────────
 
@@ -190,21 +175,20 @@ export function checkAuthorizeRequest(get: (name: string) => string | null | und
   return { ok: true, request: { clientId: client.clientId, redirectUri, scope, state, codeChallenge } };
 }
 
-/** The customer approved: a one-time code for the client. */
+/** The customer approved: a code for the client, signed, good for 5 minutes. */
 export function issueAuthorizationCode(request: AuthorizeRequest, customer: Customer): string {
-  const code = randomToken();
-  const db = readDb();
-  prune(db).codes.push({
-    codeHash: sha256(code),
-    clientId: request.clientId,
-    redirectUri: request.redirectUri,
-    customerId: customer.id,
-    scope: request.scope,
-    codeChallenge: request.codeChallenge,
-    expiresAt: new Date(Date.now() + CODE_TTL_MS).toISOString(),
-  });
-  writeDb(db);
-  return code;
+  return issueToken(
+    {
+      sub: customer.id,
+      typ: 'code',
+      email: customer.email,
+      aud: request.clientId,
+      scope: request.scope,
+      ruri: request.redirectUri,
+      cch: request.codeChallenge,
+    },
+    CODE_TTL_SECONDS,
+  ).token;
 }
 
 // ── Token endpoint ──────────────────────────────────────────────────────────
@@ -260,11 +244,16 @@ export interface TokenResponse {
   scope: string;
 }
 
-function accessTokenFor(customer: Customer, grant: OAuthGrant): string {
-  return issueToken(
-    { sub: customer.id, typ: 'access', email: customer.email, aud: grant.clientId, scope: grant.scope, gid: grant.id },
+function tokensFor(customer: Customer, clientId: string, scope: string): TokenResponse {
+  const access = issueToken(
+    { sub: customer.id, typ: 'access', email: customer.email, aud: clientId, scope },
     ACCESS_TOKEN_TTL_SECONDS,
   ).token;
+  const refresh = issueToken(
+    { sub: customer.id, typ: 'refresh', email: customer.email, aud: clientId, scope },
+    REFRESH_TTL_SECONDS,
+  ).token;
+  return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TOKEN_TTL_SECONDS, refresh_token: refresh, scope };
 }
 
 /** grant_type=authorization_code */
@@ -276,107 +265,46 @@ export function redeemAuthorizationCode(client: OAuthClient, form: URLSearchPara
     throw new OAuthError('invalid_request', 'code, redirect_uri and a PKCE code_verifier are required');
   }
 
-  const db = readDb();
-  const s = prune(db);
-  const index = s.codes.findIndex((c) => c.codeHash === sha256(code));
-  const entry = index >= 0 ? s.codes[index] : null;
-  // Single use: gone the moment it is presented, whatever happens next.
-  if (index >= 0) s.codes.splice(index, 1);
-  writeDb(db);
-
+  const claims = code.length <= MAX_TOKEN_LENGTH ? verifyToken(code, 'code') : null;
   const challenge = createHash('sha256').update(verifier).digest('base64url');
   if (
-    !entry ||
-    entry.clientId !== client.clientId ||
-    entry.redirectUri !== redirectUri ||
-    !sameSecret(challenge, entry.codeChallenge)
+    !claims ||
+    claims.aud !== client.clientId ||
+    claims.ruri !== redirectUri ||
+    !claims.cch ||
+    !sameSecret(challenge, claims.cch)
   ) {
     throw new OAuthError('invalid_grant', 'The code is invalid, expired or already used');
   }
-  const customer = findCustomerById(entry.customerId);
+  const customer = findCustomerById(claims.sub);
   if (!customer) throw new OAuthError('invalid_grant', 'The customer no longer exists');
-
-  const refreshToken = randomToken();
-  const now = new Date();
-  const grant: OAuthGrant = {
-    id: randomToken(12),
-    customerId: customer.id,
-    clientId: client.clientId,
-    scope: entry.scope,
-    refreshHash: sha256(refreshToken),
-    previousHashes: [],
-    createdAt: now.toISOString(),
-    lastUsedAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + REFRESH_TTL_MS).toISOString(),
-  };
-  const fresh = readDb();
-  const grants = prune(fresh).grants;
-  grants.push(grant);
-  // Keep the newest few per customer: each sign-in on a new phone adds one.
-  const mine = grants
-    .filter((g) => g.customerId === customer.id && g.clientId === client.clientId)
-    .sort((a, b) => a.lastUsedAt.localeCompare(b.lastUsedAt));
-  const drop = new Set(mine.slice(0, Math.max(0, mine.length - MAX_GRANTS_PER_CUSTOMER)).map((g) => g.id));
-  fresh.oauth!.grants = grants.filter((g) => !drop.has(g.id));
-  writeDb(fresh);
-
-  return {
-    access_token: accessTokenFor(customer, grant),
-    token_type: 'Bearer',
-    expires_in: ACCESS_TOKEN_TTL_SECONDS,
-    refresh_token: refreshToken,
-    scope: grant.scope,
-  };
+  return tokensFor(customer, client.clientId, claims.scope || '');
 }
 
-/** grant_type=refresh_token — rotates the refresh token; a superseded one revokes the grant. */
+/** grant_type=refresh_token — a new access token and a new refresh token. */
 export function redeemRefreshToken(client: OAuthClient, form: URLSearchParams): TokenResponse {
   const presented = form.get('refresh_token') || '';
-  if (!presented || presented.length > 200) throw new OAuthError('invalid_request', 'refresh_token is required');
-  const hash = sha256(presented);
+  if (!presented || presented.length > MAX_TOKEN_LENGTH) throw new OAuthError('invalid_request', 'refresh_token is required');
 
-  const db = readDb();
-  const s = prune(db);
-  const grant = s.grants.find((g) => g.refreshHash === hash && g.clientId === client.clientId);
-  if (!grant) {
-    const replayed = s.grants.find((g) => g.previousHashes.includes(hash));
-    if (replayed) {
-      s.grants = s.grants.filter((g) => g.id !== replayed.id);
-      writeDb(db);
-      console.warn(`[sample-nli] refresh token reuse for ${replayed.customerId}: grant ${replayed.id} revoked`);
-    }
+  const claims = verifyToken(presented, 'refresh');
+  if (!claims || claims.aud !== client.clientId) {
     throw new OAuthError('invalid_grant', 'The refresh token is invalid, expired or revoked');
   }
-  const customer = findCustomerById(grant.customerId);
+  const customer = findCustomerById(claims.sub);
   if (!customer) throw new OAuthError('invalid_grant', 'The customer no longer exists');
 
   // A narrower scope may be asked for, never a wider one (RFC 6749 §6).
   const asked = (form.get('scope') || '').split(/\s+/).filter(Boolean);
-  const granted = grant.scope.split(' ');
+  const granted = (claims.scope || '').split(' ');
   if (asked.some((x) => !granted.includes(x))) throw new OAuthError('invalid_scope', 'Scope exceeds the original grant');
-
-  const refreshToken = randomToken();
-  const now = new Date();
-  grant.previousHashes = [grant.refreshHash, ...grant.previousHashes].slice(0, MAX_PREVIOUS_HASHES);
-  grant.refreshHash = sha256(refreshToken);
-  grant.lastUsedAt = now.toISOString();
-  grant.expiresAt = new Date(now.getTime() + REFRESH_TTL_MS).toISOString();
-  writeDb(db);
-
-  return {
-    access_token: accessTokenFor(customer, grant),
-    token_type: 'Bearer',
-    expires_in: ACCESS_TOKEN_TTL_SECONDS,
-    refresh_token: refreshToken,
-    scope: grant.scope,
-  };
+  return tokensFor(customer, client.clientId, asked.length ? asked.join(' ') : claims.scope || '');
 }
 
 // ── Resource endpoints ──────────────────────────────────────────────────────
 
 /**
  * The customer behind `Authorization: Bearer <access token>`, when the token
- * is ours, for our client, carries [scope], and its grant still stands.
+ * is ours, for our client, and carries [scope].
  */
 export function requireAccess(
   request: Request,
@@ -385,44 +313,10 @@ export function requireAccess(
   const client = oauthClient();
   if (!client) return { status: 503, error: 'server_error' };
   const claims = verifyToken(bearerToken(request.headers.get('authorization')), 'access');
-  if (!claims || claims.aud !== client.clientId || !claims.gid) return { status: 401, error: 'invalid_token' };
-  const db = readDb();
-  const grant = prune(db).grants.find((g) => g.id === claims.gid && g.customerId === claims.sub);
-  if (!grant) return { status: 401, error: 'invalid_token' };
+  if (!claims || claims.aud !== client.clientId) return { status: 401, error: 'invalid_token' };
   const granted = (claims.scope || '').split(' ');
   if (scope && !granted.includes(scope)) return { status: 403, error: 'insufficient_scope' };
-  const customer = db.customers.find((c) => c.id === claims.sub);
+  const customer = findCustomerById(claims.sub);
   if (!customer) return { status: 401, error: 'invalid_token' };
   return { customer, scope: claims.scope || '' };
-}
-
-// ── Admin ───────────────────────────────────────────────────────────────────
-
-export interface GrantSummary {
-  id: string;
-  scope: string;
-  createdAt: string;
-  lastUsedAt: string;
-  expiresAt: string;
-}
-
-export function grantsFor(customerId: string): GrantSummary[] {
-  const db = readDb();
-  return prune(db)
-    .grants.filter((g) => g.customerId === customerId)
-    .map(({ id, scope, createdAt, lastUsedAt, expiresAt }) => ({ id, scope, createdAt, lastUsedAt, expiresAt }))
-    .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
-}
-
-/**
- * Revoke everything a customer approved: their codes and grants. Lumjha finds
- * out at its next renewal (within 15 minutes) and signs them out there.
- */
-export function revokeCustomer(customerId: string, db: Db = readDb(), save = true): number {
-  const s = prune(db);
-  const before = s.grants.length;
-  s.grants = s.grants.filter((g) => g.customerId !== customerId);
-  s.codes = s.codes.filter((c) => c.customerId !== customerId);
-  if (save) writeDb(db);
-  return before - s.grants.length;
 }

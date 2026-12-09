@@ -3,12 +3,12 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 /**
  * Minimal HS256 JWTs on Node's crypto — enough for a demo identity server.
  *
- * Three kinds share one signer and are told apart by `typ`, so a customer token
- * can never be replayed as an admin session or an OAuth access token (or any
- * other way round). OAuth access tokens also name their audience (the client)
- * and the grant they came from, which must still exist (lib/oauth.ts).
+ * Every kind shares one signer and is told apart by `typ`, so a customer token
+ * can never be replayed as an OAuth access token, an authorization code as a
+ * refresh token, and so on. The OAuth kinds also name their audience (the
+ * client). Nothing is stored: this demo keeps no state (lib/oauth.ts).
  */
-export type TokenType = 'customer' | 'admin' | 'access';
+export type TokenType = 'customer' | 'access' | 'code' | 'refresh';
 
 export interface TokenClaims {
   sub: string;
@@ -17,12 +17,14 @@ export interface TokenClaims {
   iat: number;
   exp: number;
   iss: string;
-  /** OAuth access tokens only: the client they were issued to. */
+  /** OAuth tokens and codes: the client they were issued to. */
   aud?: string;
-  /** OAuth access tokens only: space-separated scopes. */
+  /** OAuth tokens and codes: space-separated scopes. */
   scope?: string;
-  /** OAuth access tokens only: the grant (lib/oauth.ts) they came from. */
-  gid?: string;
+  /** Authorization codes only: the redirect URI they were issued for. */
+  ruri?: string;
+  /** Authorization codes only: the PKCE S256 challenge to check the verifier against. */
+  cch?: string;
 }
 
 const ISSUER = 'sample-nli';
@@ -46,7 +48,7 @@ function sign(data: string): string {
 }
 
 export function issueToken(
-  claims: { sub: string; typ: TokenType; email: string; aud?: string; scope?: string; gid?: string },
+  claims: { sub: string; typ: TokenType; email: string; aud?: string; scope?: string; ruri?: string; cch?: string },
   ttlSeconds: number,
 ): { token: string; expiresAt: string } {
   const now = Math.floor(Date.now() / 1000);
